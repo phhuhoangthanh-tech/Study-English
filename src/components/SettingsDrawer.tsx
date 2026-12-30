@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Bell, X, CheckCircle2, AlertTriangle, ShieldCheck, Mic, Send } from 'lucide-react';
 import type { DashboardPayload, Profile } from '@shared/types';
 import {
+  IS_STATIC_MODE,
   deletePushSubscriptionApi,
   previewDryRunReminder,
   savePushSubscriptionApi,
@@ -282,9 +283,18 @@ export function SettingsDrawer({
             )}
 
             <p className="text-[12px] text-[#555B7A]">
-              Scheduler máy chủ: <strong>{data.pushStatus.schedulerActive ? `Đang chạy (${data.pushStatus.pollIntervalSeconds}s)` : 'Chỉ chạy ngoài (cron/CLI)'}</strong> ·
-              Chế độ: <strong>{data.pushStatus.dryRun ? 'Dry-run (không gửi thật)' : 'Gửi thật'}</strong>.
-              Nếu chưa cấu hình VAPID, thông báo đẩy ngoài tab sẽ ở trạng thái <strong>Chưa kết nối</strong>.
+              {IS_STATIC_MODE ? (
+                <>
+                  Đang chạy chế độ <strong>GitHub Pages (tĩnh)</strong>: tiến độ lưu trong{' '}
+                  <code>localStorage</code> của trình duyệt này. Để có <strong>nhắc học tự động khi đóng tab</strong> và đồng bộ SQLite đa thiết bị, hãy chạy máy chủ Node.js (<code>npm start</code> hoặc Render/Railway).
+                </>
+              ) : (
+                <>
+                  Scheduler máy chủ: <strong>{data.pushStatus.schedulerActive ? `Đang chạy (${data.pushStatus.pollIntervalSeconds}s)` : 'Chỉ chạy ngoài (cron/CLI)'}</strong> ·
+                  Chế độ: <strong>{data.pushStatus.dryRun ? 'Dry-run (không gửi thật)' : 'Gửi thật'}</strong>.
+                  Nếu chưa cấu hình VAPID, thông báo đẩy ngoài tab sẽ ở trạng thái <strong>Chưa kết nối</strong>.
+                </>
+              )}
             </p>
           </Card>
 

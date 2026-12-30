@@ -24,6 +24,7 @@ import {
 } from '@shared/bitmask';
 import { formatShortDayVi, formatVietnameseDate } from '@shared/time';
 import type { DashboardPayload, PublicLesson, StepKey, SyncStatusState } from '@shared/types';
+import { IS_STATIC_MODE } from '@/lib/api';
 import { HeroIllustration } from './HeroIllustration';
 import { ProgressRing } from './ProgressRing';
 import { Button, Card, StatusPill, TopicBadge } from './ui';
@@ -90,7 +91,10 @@ export function TodayView({
               <span>{syncStatus.pendingCount} thay đổi chưa đồng bộ · Thử lại</span>
             </button>
           ) : (
-            <StatusPill status="done" label="Đã đồng bộ" />
+            <StatusPill
+              status="done"
+              label={IS_STATIC_MODE ? 'Lưu cục bộ (Pages)' : 'Đã đồng bộ'}
+            />
           )}
         </div>
       </div>

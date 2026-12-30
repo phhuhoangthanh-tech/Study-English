@@ -1,7 +1,16 @@
 import type { DashboardPayload, DictationResult, GistCheckResult, Profile, ProgressRow } from '@shared/types';
+import {
+  staticCheckDictation,
+  staticCheckGist,
+  staticDryRunReminder,
+  staticFetchDashboard,
+  staticSubmitAttempt,
+  staticUpdateProfile,
+} from './local-store';
 import { loadQueue, saveQueue, type QueuedOp } from './storage';
 
 const MAX_RETRIES = 5;
+export const IS_STATIC_MODE = import.meta.env.VITE_STATIC_MODE === 'true';
 
 export class ApiError extends Error {
   status: number;
@@ -37,6 +46,7 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export async function fetchDashboard(): Promise<DashboardPayload> {
+  if (IS_STATIC_MODE) return staticFetchDashboard();
   return fetchJson<DashboardPayload>('/api/dashboard');
 }
 
@@ -48,6 +58,7 @@ export async function checkGistAnswer(params: {
   localDay: string;
   clientOpId: string;
 }): Promise<GistCheckResult & { progress: ProgressRow; lessonProgressById: Record<string, number> }> {
+  if (IS_STATIC_MODE) return staticCheckGist(params);
   return fetchJson(`/api/lessons/${encodeURIComponent(params.lessonId)}/check-gist`, {
     method: 'POST',
     body: JSON.stringify(params),
@@ -58,6 +69,7 @@ export async function checkDictationText(
   lessonId: string,
   text: string
 ): Promise<{ expectedText: string; sentences: string[]; result: DictationResult; noteVi: string }> {
+  if (IS_STATIC_MODE) return staticCheckDictation(lessonId, text);
   return fetchJson(`/api/lessons/${encodeURIComponent(lessonId)}/check-dictation`, {
     method: 'POST',
     body: JSON.stringify({ text }),
@@ -65,6 +77,7 @@ export async function checkDictationText(
 }
 
 export async function updateProfileApi(patch: Partial<Profile>): Promise<Profile> {
+  if (IS_STATIC_MODE) return staticUpdateProfile(patch);
   return fetchJson<Profile>('/api/profile', {
     method: 'PATCH',
     body: JSON.stringify(patch),
@@ -80,6 +93,7 @@ export async function previewDryRunReminder(slot: '20:30' | '22:00' | '00:00'): 
   rowFound: boolean;
   decision: { shouldSend: boolean; skipReason: string | null; message: string | null };
 }> {
+  if (IS_STATIC_MODE) return staticDryRunReminder(slot);
   return fetchJson('/api/reminders/test-dry-run', {
     method: 'POST',
     body: JSON.stringify({ slot }),
@@ -87,6 +101,7 @@ export async function previewDryRunReminder(slot: '20:30' | '22:00' | '00:00'): 
 }
 
 export async function savePushSubscriptionApi(sub: PushSubscriptionJSON): Promise<{ ok: boolean; count: number }> {
+  if (IS_STATIC_MODE) return { ok: false, count: 0 };
   return fetchJson('/api/push/subscribe', {
     method: 'POST',
     body: JSON.stringify(sub),
@@ -94,6 +109,7 @@ export async function savePushSubscriptionApi(sub: PushSubscriptionJSON): Promis
 }
 
 export async function deletePushSubscriptionApi(endpoint?: string): Promise<{ ok: boolean; deleted: number }> {
+  if (IS_STATIC_MODE) return { ok: true, deleted: 0 };
   return fetchJson('/api/push/subscribe', {
     method: 'DELETE',
     body: JSON.stringify({ endpoint }),
@@ -110,6 +126,7 @@ export async function submitAttemptWithQueue(
   | { queued: false; progress: ProgressRow; lessonProgressById: Record<string, number>; deduplicated?: boolean }
   | { queued: true; error: string }
 > {
+  if (IS_STATIC_MODE) return staticSubmitAttempt(body);
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     enqueueOp('/api/attempts', body, 'Đang ngoại tuyến');
     return { queued: true, error: 'Mất kết nối mạng — đã lưu vào hàng đợi đồng bộ cục bộ.' };
@@ -155,7 +172,7 @@ export async function flushOfflineQueue(): Promise<{
   lastError: string | null;
 }> {
   const queue = loadQueue();
-  if (queue.length === 0) return { synced: 0, remaining: 0, lastError: null };
+  if (queue.length === 0 || IS_STATIC_MODE) return { synced: 0, remaining: 0, lastError: null };
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return { synced: 0, remaining: queue.length, lastError: 'Thiết bị đang ngoại tuyến.' };
   }

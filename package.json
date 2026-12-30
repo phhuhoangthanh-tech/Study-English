@@ -12,6 +12,7 @@
     "dev:client": "vite",
     "dev:server": "tsc -p tsconfig.server.json && node dist-server/server/index.js",
     "build": "tsc --noEmit && vite build && tsc -p tsconfig.server.json",
+    "build:pages": "tsc --noEmit && vite build",
     "start": "node dist-server/server/index.js",
     "seed": "tsc -p tsconfig.server.json && node dist-server/server/seed-cli.js",
     "reminder:check": "tsc -p tsconfig.server.json && node dist-server/server/reminder-cli.js",
