@@ -2,12 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, CalendarDays, BarChart3, Home, WifiOff, RefreshCw } from 'lucide-react';
 import { getLocalDateString } from '@shared/time';
 import type { DashboardPayload, Profile, PublicLesson, StepKey, SyncStatusState } from '@shared/types';
+import type { CourseId, FoundationOverviewPayload } from '@shared/v3/types';
 import { createSyncChannel, fetchDashboard, flushOfflineQueue, updateProfileApi } from './lib/api';
+import { fetchV3Overview, updateV3CourseApi } from './lib/v3-api';
 import { loadQueue, loadUiState, saveUiState } from './lib/storage';
 import { TodayView } from './components/TodayView';
 import { RoadmapView } from './components/RoadmapView';
 import { ProgressView } from './components/ProgressView';
 import { PracticeRoom } from './components/PracticeRoom';
+import {
+  CourseSwitcherBar,
+  FoundationRoadmapView,
+  FoundationTodayView,
+} from './components/FoundationCourseViews';
+import { FoundationDayRoom } from './components/FoundationDayRoom';
+import { DiagnosticModal } from './components/DiagnosticModal';
+import { IpaChartModal } from './components/IpaChartModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { Button, Card } from './components/ui';
 
@@ -17,9 +27,23 @@ export function App() {
   const initialUi = useMemo(() => loadUiState(), []);
   const [tab, setTab] = useState<TabKey>(initialUi.tab);
   const [data, setData] = useState<DashboardPayload | null>(null);
+  const [v3Overview, setV3Overview] = useState<FoundationOverviewPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [ipaModalOpen, setIpaModalOpen] = useState(false);
+  const [diagnosticModalOpen, setDiagnosticModalOpen] = useState(false);
+
+  // V3 Foundation day room state (supports direct URL ?day=D001..D014)
+  const [foundationRoom, setFoundationRoom] = useState<{
+    dayId: string;
+    step?: StepKey;
+  } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const d = params.get('day');
+    return d && /^D0(0[1-9]|1[0-4])$/.test(d) ? { dayId: d } : null;
+  });
 
   // Practice room state
   const [practiceState, setPracticeState] = useState<{
@@ -52,7 +76,7 @@ export function App() {
 
   const refreshDashboard = useCallback(async () => {
     try {
-      const payload = await fetchDashboard();
+      const [payload, v3] = await Promise.all([fetchDashboard(), fetchV3Overview()]);
       setData((prev) => {
         // Reject stale responses if an older fetch resolves after a newer progress version
         if (
@@ -64,6 +88,13 @@ export function App() {
         }
         return payload;
       });
+      const urlCourse =
+        typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('course') : null;
+      if (urlCourse === 'foundation-180' || urlCourse === 'core-84') {
+        setV3Overview({ ...v3, activeCourseId: urlCourse });
+      } else {
+        setV3Overview(v3);
+      }
       setLocalNowDay(payload.todayLocal);
       setLoadError(null);
       setSyncStatus((s) => ({
@@ -220,6 +251,36 @@ export function App() {
     refreshDashboard();
   };
 
+  const handleSwitchCourse = async (courseId: CourseId) => {
+    setPracticeState(null);
+    setFoundationRoom(null);
+    setV3Overview((prev) => (prev ? { ...prev, activeCourseId: courseId } : prev));
+    try {
+      const next = await updateV3CourseApi({ activeCourseId: courseId });
+      setV3Overview(next);
+      syncChannelRef.current?.notify();
+    } catch {
+      // Keep optimistic state if offline
+    }
+  };
+
+  const handleOpenFoundationDay = async (dayId: string, step?: StepKey) => {
+    setPracticeState(null);
+    setFoundationRoom({ dayId, step });
+    try {
+      const next = await updateV3CourseApi({ activeCourseId: 'foundation-180', currentDayId: dayId });
+      setV3Overview(next);
+    } catch {}
+  };
+
+  const handleChangeFoundationCurrentDay = async (dayId: string) => {
+    setV3Overview((prev) => (prev ? { ...prev, currentDayId: dayId } : prev));
+    try {
+      const next = await updateV3CourseApi({ currentDayId: dayId });
+      setV3Overview(next);
+    } catch {}
+  };
+
   const practiceLesson = useMemo(() => {
     if (!data || !practiceState) return null;
     return data.lessons.find((l) => l.id === practiceState.lessonId) ?? null;
@@ -238,6 +299,7 @@ export function App() {
             type="button"
             onClick={() => {
               setPracticeState(null);
+              setFoundationRoom(null);
               setTab('today');
             }}
             className="flex min-h-[44px] cursor-pointer items-center gap-2.5 text-left"
@@ -267,7 +329,7 @@ export function App() {
                 ['progress', 'Tiến độ', BarChart3],
               ] as const
             ).map(([key, label, Icon]) => {
-              const active = !practiceState && tab === key;
+              const active = !practiceState && !foundationRoom && tab === key;
               return (
                 <button
                   key={key}
@@ -275,6 +337,7 @@ export function App() {
                   aria-current={active ? 'page' : undefined}
                   onClick={() => {
                     setPracticeState(null);
+                    setFoundationRoom(null);
                     setTab(key);
                   }}
                   className={`inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl px-4 text-[15px] font-semibold transition-colors ${
@@ -328,8 +391,32 @@ export function App() {
               </Button>
             </div>
           </Card>
-        ) : data && activeLesson ? (
-          practiceState && practiceLesson ? (
+        ) : data && activeLesson && v3Overview ? (
+          foundationRoom ? (
+            <FoundationDayRoom
+              dayId={foundationRoom.dayId}
+              initialStep={foundationRoom.step}
+              overview={v3Overview}
+              onChangeDay={(nextId) => handleOpenFoundationDay(nextId, 'listen')}
+              onOpenIpa={() => setIpaModalOpen(true)}
+              onOpenDiagnostic={() => setDiagnosticModalOpen(true)}
+              onOverviewUpdated={(ov) => {
+                setV3Overview(ov);
+                syncChannelRef.current?.notify();
+                refreshDashboard();
+              }}
+              onClose={() => {
+                setFoundationRoom(null);
+                if (typeof window !== 'undefined' && window.location.search.includes('day=')) {
+                  const u = new URL(window.location.href);
+                  u.searchParams.delete('day');
+                  window.history.replaceState(null, '', u.pathname + u.search);
+                }
+                refreshDashboard();
+              }}
+              onToast={showToast}
+            />
+          ) : practiceState && practiceLesson ? (
             <PracticeRoom
               lesson={practiceLesson}
               initialStep={practiceState.step}
@@ -345,33 +432,65 @@ export function App() {
               onStepCompleted={handleStepCompleted}
               onToast={showToast}
             />
-          ) : tab === 'today' ? (
-            <TodayView
-              data={data}
-              activeLesson={activeLesson}
-              syncStatus={syncStatus}
-              onStartStep={(step, opts) =>
-                handleStartPractice(activeLesson, step, { quickStart: opts?.quickStart })
-              }
-              onChangeLesson={handleChangeLesson}
-              onRetrySync={retrySync}
-              onOpenSettings={() => setSettingsOpen(true)}
-            />
-          ) : tab === 'roadmap' ? (
-            <RoadmapView
-              data={data}
-              activeLessonId={activeLesson.id}
-              onSelectLesson={(lesson) => {
-                handleChangeLesson(lesson.id);
-                handleStartPractice(lesson, 'listen');
-              }}
-              onStartReview={(lesson) => {
-                handleChangeLesson(lesson.id);
-                handleStartPractice(lesson, 'listen', { reviewMode: true });
-              }}
-            />
           ) : (
-            <ProgressView data={data} />
+            <>
+              <CourseSwitcherBar
+                activeCourseId={v3Overview.activeCourseId}
+                authoredCount={v3Overview.authoredCount}
+                onSwitchCourse={handleSwitchCourse}
+                onOpenIpa={() => setIpaModalOpen(true)}
+              />
+
+              {tab === 'today' ? (
+                v3Overview.activeCourseId === 'foundation-180' ? (
+                  <FoundationTodayView
+                    dashboard={data}
+                    overview={v3Overview}
+                    syncStatus={syncStatus}
+                    onOpenDay={handleOpenFoundationDay}
+                    onChangeCurrentDay={handleChangeFoundationCurrentDay}
+                    onOpenDiagnostic={() => setDiagnosticModalOpen(true)}
+                    onOpenIpa={() => setIpaModalOpen(true)}
+                  />
+                ) : (
+                  <TodayView
+                    data={data}
+                    activeLesson={activeLesson}
+                    syncStatus={syncStatus}
+                    onStartStep={(step, opts) =>
+                      handleStartPractice(activeLesson, step, { quickStart: opts?.quickStart })
+                    }
+                    onChangeLesson={handleChangeLesson}
+                    onRetrySync={retrySync}
+                    onOpenSettings={() => setSettingsOpen(true)}
+                  />
+                )
+              ) : tab === 'roadmap' ? (
+                v3Overview.activeCourseId === 'foundation-180' ? (
+                  <FoundationRoadmapView
+                    overview={v3Overview}
+                    onOpenDay={(dayId) => handleOpenFoundationDay(dayId)}
+                    onOpenDiagnostic={() => setDiagnosticModalOpen(true)}
+                    onOpenIpa={() => setIpaModalOpen(true)}
+                  />
+                ) : (
+                  <RoadmapView
+                    data={data}
+                    activeLessonId={activeLesson.id}
+                    onSelectLesson={(lesson) => {
+                      handleChangeLesson(lesson.id);
+                      handleStartPractice(lesson, 'listen');
+                    }}
+                    onStartReview={(lesson) => {
+                      handleChangeLesson(lesson.id);
+                      handleStartPractice(lesson, 'listen', { reviewMode: true });
+                    }}
+                  />
+                )
+              ) : (
+                <ProgressView data={data} />
+              )}
+            </>
           )
         ) : null}
       </main>
@@ -389,7 +508,7 @@ export function App() {
               ['progress', 'Tiến độ', BarChart3],
             ] as const
           ).map(([key, label, Icon]) => {
-            const active = !practiceState && tab === key;
+            const active = !practiceState && !foundationRoom && tab === key;
             return (
               <button
                 key={key}
@@ -397,6 +516,7 @@ export function App() {
                 aria-current={active ? 'page' : undefined}
                 onClick={() => {
                   setPracticeState(null);
+                  setFoundationRoom(null);
                   setTab(key);
                 }}
                 className={`flex min-h-[50px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl text-[12px] font-semibold ${
@@ -418,6 +538,23 @@ export function App() {
           data={data}
           onClose={() => setSettingsOpen(false)}
           onProfileUpdated={handleProfileUpdated}
+        />
+      )}
+
+      {/* V3 44-IPA Reference Chart & Optional Entry Diagnostic */}
+      <IpaChartModal
+        open={ipaModalOpen}
+        onClose={() => setIpaModalOpen(false)}
+        onSelectDay={(dayId) => handleOpenFoundationDay(dayId, 'listen')}
+      />
+      {v3Overview && (
+        <DiagnosticModal
+          open={diagnosticModalOpen}
+          existingResult={v3Overview.diagnosticA}
+          onClose={() => setDiagnosticModalOpen(false)}
+          onFinished={(res) =>
+            setV3Overview((prev) => (prev ? { ...prev, diagnosticA: res } : prev))
+          }
         />
       )}
 

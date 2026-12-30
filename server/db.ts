@@ -191,6 +191,89 @@ const MIGRATIONS: Array<{ version: number; name: string; sql: string }> = [
       );
     `,
   },
+  {
+    version: 2,
+    name: 'echostep_v3_foundation_wave01',
+    sql: `
+      CREATE TABLE IF NOT EXISTS v3_course_state (
+        user_id TEXT PRIMARY KEY,
+        active_course_id TEXT NOT NULL DEFAULT 'foundation-180',
+        has_explicit_choice INTEGER NOT NULL DEFAULT 0,
+        current_day_id TEXT NOT NULL DEFAULT 'D001',
+        preferred_pace TEXT NOT NULL DEFAULT '20m',
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS v3_day_progress (
+        user_id TEXT NOT NULL,
+        course_id TEXT NOT NULL DEFAULT 'foundation-180',
+        day_id TEXT NOT NULL,
+        mask INTEGER NOT NULL DEFAULT 0,
+        last_step TEXT NOT NULL DEFAULT 'listen',
+        pace TEXT NOT NULL DEFAULT '20m',
+        draft_json TEXT,
+        transfer_status TEXT NOT NULL DEFAULT 'pending',
+        updated_at TEXT NOT NULL,
+        completed_at TEXT,
+        PRIMARY KEY (user_id, course_id, day_id),
+        FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS v3_attempts (
+        attempt_id TEXT PRIMARY KEY,
+        client_op_id TEXT NOT NULL UNIQUE,
+        user_id TEXT NOT NULL,
+        course_id TEXT NOT NULL DEFAULT 'foundation-180',
+        day_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        course_version TEXT NOT NULL DEFAULT '3.1.0',
+        step TEXT NOT NULL,
+        phase TEXT NOT NULL,
+        speed REAL NOT NULL DEFAULT 1,
+        listen_count INTEGER NOT NULL DEFAULT 0,
+        used_hint INTEGER NOT NULL DEFAULT 0,
+        used_transcript_assist INTEGER NOT NULL DEFAULT 0,
+        technical_error INTEGER NOT NULL DEFAULT 0,
+        unknown_word INTEGER NOT NULL DEFAULT 0,
+        answer_text TEXT,
+        correct INTEGER,
+        is_first_blind INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_v3_attempts_user_day ON v3_attempts(user_id, day_id, item_id);
+
+      CREATE TABLE IF NOT EXISTS v3_diagnostics (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        form TEXT NOT NULL,
+        skipped INTEGER NOT NULL DEFAULT 0,
+        speaker_checked INTEGER NOT NULL DEFAULT 0,
+        total_correct INTEGER NOT NULL DEFAULT 0,
+        total_attempted INTEGER NOT NULL DEFAULT 0,
+        total_questions INTEGER NOT NULL DEFAULT 12,
+        result_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS v3_srs_queue (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        day_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        skill_label TEXT NOT NULL,
+        interval_days INTEGER NOT NULL DEFAULT 1,
+        due_local_day TEXT NOT NULL,
+        fail_count INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        UNIQUE (user_id, day_id, item_id),
+        FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+      );
+    `,
+  },
 ];
 
 function runMigrations(db: DatabaseSync): void {

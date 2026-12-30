@@ -18,6 +18,7 @@
     "reminder:check": "tsc -p tsconfig.server.json && node dist-server/server/reminder-cli.js",
     "test": "vitest run",
     "test:watch": "vitest",
+    "verify:foundation": "tsc -p tsconfig.server.json && node dist-server/server/validate-v3-cli.js",
     "verify:e2e": "node tests/e2e.verify.mjs"
   },
   "dependencies": {

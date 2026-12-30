@@ -55,11 +55,9 @@ export function resolveAuthenticatedUser(
   req: IncomingMessage,
   options: { autoProvisionDefault?: boolean } = {}
 ): { userId: string; newSessionToken?: string } | null {
-  let rawToken: string | null = null;
   const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
-    rawToken = authHeader.slice(7).trim();
-  }
+  const hasExplicitBearer = Boolean(authHeader && authHeader.toLowerCase().startsWith('bearer '));
+  let rawToken: string | null = hasExplicitBearer ? authHeader!.slice(7).trim() : null;
   if (!rawToken) {
     const cookies = parseCookies(req);
     rawToken = cookies[SESSION_COOKIE] ?? null;
@@ -69,9 +67,13 @@ export function resolveAuthenticatedUser(
     const row = db
       .prepare('SELECT user_id, expires_at FROM user_sessions WHERE token_hash = ?')
       .get(hashToken(rawToken)) as { user_id: string; expires_at: string } | undefined;
-    if (!row) return null;
-    if (Date.parse(row.expires_at) <= Date.now()) return null;
-    return { userId: row.user_id };
+    if (row && Date.parse(row.expires_at) > Date.now()) {
+      return { userId: row.user_id };
+    }
+    // Strict Bearer tokens never fall back to auto-provision; stale browser cookies in single-user mode rotate cleanly
+    if (hasExplicitBearer || !options.autoProvisionDefault) {
+      return null;
+    }
   }
 
   if (options.autoProvisionDefault) {

@@ -41,6 +41,7 @@ import {
 } from './db.js';
 import type { PushSender } from './push.js';
 import { runReminderCheck } from './reminder-worker.js';
+import { handleV3ApiRoute } from './v3-routes.js';
 
 export interface AppOptions {
   db: DatabaseSync;
@@ -190,6 +191,21 @@ export function createEchoStepServer(options: AppOptions): http.Server {
         const queryUserId = url.searchParams.get('userId');
         if (queryUserId && queryUserId !== userId) {
           return sendJson(res, 403, { error: 'Không được phép truy cập dữ liệu của tài khoản khác.' });
+        }
+
+        // Delegate EchoStep V3 Listening Foundation routes (/api/v3/*)
+        if (
+          await handleV3ApiRoute({
+            pathname,
+            method,
+            db,
+            userId,
+            now,
+            readBody: () => readJsonBody(req),
+            res,
+          })
+        ) {
+          return;
         }
 
         // GET /api/dashboard
