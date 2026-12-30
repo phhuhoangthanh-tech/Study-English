@@ -425,16 +425,19 @@ export function createEchoStepServer(options: AppOptions): http.Server {
             body.speakingCriteria && typeof body.speakingCriteria === 'object'
               ? (body.speakingCriteria as Record<string, unknown>)
               : null;
+          // Preserve stress and ownIdea independently; never coerce undefined historical fields.
           const speakingCriteria = rawCriteria
             ? {
-                rhythm: Boolean(rawCriteria.rhythm),
-                finalSounds: Boolean(rawCriteria.finalSounds),
-                ownIdea: Boolean(rawCriteria.ownIdea),
+                ...(typeof rawCriteria.rhythm === 'boolean' ? { rhythm: rawCriteria.rhythm } : {}),
+                ...(typeof rawCriteria.stress === 'boolean' ? { stress: rawCriteria.stress } : {}),
+                ...(typeof rawCriteria.finalSounds === 'boolean' ? { finalSounds: rawCriteria.finalSounds } : {}),
+                ...(typeof rawCriteria.ownIdea === 'boolean' ? { ownIdea: rawCriteria.ownIdea } : {}),
                 focusToImprove:
                   rawCriteria.focusToImprove === 'rhythm' ||
+                  rawCriteria.focusToImprove === 'stress' ||
                   rawCriteria.focusToImprove === 'final_sounds' ||
                   rawCriteria.focusToImprove === 'own_idea'
-                    ? (rawCriteria.focusToImprove as 'rhythm' | 'final_sounds' | 'own_idea')
+                    ? (rawCriteria.focusToImprove as 'rhythm' | 'stress' | 'final_sounds' | 'own_idea')
                     : null,
               }
             : null;

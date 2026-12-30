@@ -170,9 +170,10 @@ export interface AttemptRecord {
   selfConfirmed: boolean;
   speakingCriteria: {
     rhythm?: boolean;
+    stress?: boolean;
     finalSounds?: boolean;
     ownIdea?: boolean;
-    focusToImprove?: 'rhythm' | 'final_sounds' | 'own_idea' | null;
+    focusToImprove?: 'rhythm' | 'stress' | 'final_sounds' | 'own_idea' | null;
   } | null;
   note: string | null;
   createdAt: string; // UTC ISO

@@ -431,6 +431,26 @@ export function staticSubmitAttempt(
   const missingWords = Array.isArray(body.missingWords)
     ? body.missingWords.filter((w): w is string => typeof w === 'string')
     : [];
+  const rawCriteria =
+    body.speakingCriteria && typeof body.speakingCriteria === 'object'
+      ? (body.speakingCriteria as Record<string, unknown>)
+      : null;
+  const speakingCriteria = rawCriteria
+    ? {
+        ...(typeof rawCriteria.rhythm === 'boolean' ? { rhythm: rawCriteria.rhythm } : {}),
+        ...(typeof rawCriteria.stress === 'boolean' ? { stress: rawCriteria.stress } : {}),
+        ...(typeof rawCriteria.finalSounds === 'boolean' ? { finalSounds: rawCriteria.finalSounds } : {}),
+        ...(typeof rawCriteria.ownIdea === 'boolean' ? { ownIdea: rawCriteria.ownIdea } : {}),
+        focusToImprove:
+          rawCriteria.focusToImprove === 'rhythm' ||
+          rawCriteria.focusToImprove === 'stress' ||
+          rawCriteria.focusToImprove === 'final_sounds' ||
+          rawCriteria.focusToImprove === 'own_idea'
+            ? (rawCriteria.focusToImprove as 'rhythm' | 'stress' | 'final_sounds' | 'own_idea')
+            : null,
+      }
+    : null;
+
   const attempt: AttemptRecord = {
     id: body.clientOpId,
     clientOpId: body.clientOpId,
@@ -444,10 +464,7 @@ export function staticSubmitAttempt(
     missingWords,
     listenCount: Math.max(0, Math.trunc(Number(body.listenCount ?? 0))),
     selfConfirmed: Boolean(body.selfConfirmed),
-    speakingCriteria:
-      body.speakingCriteria && typeof body.speakingCriteria === 'object'
-        ? (body.speakingCriteria as AttemptRecord['speakingCriteria'])
-        : null,
+    speakingCriteria,
     note: typeof body.note === 'string' ? body.note : null,
     createdAt: nowIso,
   };

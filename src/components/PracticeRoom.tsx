@@ -30,7 +30,17 @@ import type {
 } from '@shared/types';
 import { checkDictationText, checkGistAnswer, submitAttemptWithQueue } from '@/lib/api';
 import { audioController } from '@/lib/audio';
-import { MAX_RECORD_SECONDS, startMicRecording, type RecorderSession } from '@/lib/recorder';
+import {
+  type PronunciationServiceStatus,
+  type RecordingLifecycleState,
+  type RecordingScope,
+} from '@shared/pronunciation';
+import {
+  MAX_RECORD_SECONDS,
+  MicRecorderController,
+  revokeTakeUrl,
+  type RecordedTake,
+} from '@/lib/recorder';
 import {
   clearDictationDraft,
   generateOpId,
@@ -45,8 +55,32 @@ import {
 } from '@/lib/storage';
 import { Button, Card, StatusPill, TopicBadge, formatTimeSec } from './ui';
 
+const REC_STATE_LABELS: Record<RecordingLifecycleState, string> = {
+  idle: 'Sẵn sàng ghi âm',
+  requesting: 'Đang xin quyền micro…',
+  recording: 'Đang ghi âm',
+  stopping: 'Đang dừng và xử lý…',
+  recorded: 'Đã ghi xong (chỉ lưu trong RAM)',
+  cancelled: 'Đã hủy lượt ghi',
+  micDenied: 'Đã từ chối quyền micro',
+  unsupported: 'Thiết bị không hỗ trợ ghi âm',
+  empty: 'Bản ghi rỗng',
+  failed: 'Lỗi ghi âm',
+};
+
+/** Wave 01: pronunciation scoring service is not yet integrated (scheduled for Wave 02). */
+const WAVE1_PRONUNCIATION_STATUS: PronunciationServiceStatus = {
+  configured: false,
+  provider: null,
+  unavailableReasonVi: 'Chưa kết nối dịch vụ chấm phát âm (sẽ tích hợp ở đợt 02). Hiện chỉ bật tự luyện trên máy.',
+  supportedLocales: ['en-GB', 'en-US'],
+  maxDurationSeconds: MAX_RECORD_SECONDS,
+  autoAssessAllowed: false,
+};
+
 const SPEAKING_FOCUS_OPTIONS = [
   { id: 'rhythm' as const, label: 'Nhịp và ngắt cụm' },
+  { id: 'stress' as const, label: 'Trọng âm từ' },
   { id: 'final_sounds' as const, label: 'Độ rõ của âm cuối' },
   { id: 'own_idea' as const, label: 'Diễn đạt ý riêng' },
 ];
@@ -126,26 +160,29 @@ export function PracticeRoom({
   const [showSpeakingHints, setShowSpeakingHints] = useState(false);
   const [showSpeakingTranscript, setShowSpeakingTranscript] = useState(false);
   const [speakingConfirmed, setSpeakingConfirmed] = useState(false);
-  const [speakingFocus, setSpeakingFocus] = useState<'rhythm' | 'final_sounds' | 'own_idea' | ''>('');
+  const [speakingFocus, setSpeakingFocus] = useState<'rhythm' | 'stress' | 'final_sounds' | 'own_idea' | ''>('');
   const [speakTimerSec, setSpeakTimerSec] = useState(0);
   const [speakTimerRunning, setSpeakTimerRunning] = useState(false);
 
-  // Mic recording (strictly in-memory Blob URL; cleared on close/step change)
-  const recorderRef = useRef<RecorderSession | null>(null);
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordElapsed, setRecordElapsed] = useState(0);
-  const [recordedAudio, setRecordedAudio] = useState<{
-    url: string;
-    durationSec: number;
-    mimeType: string;
-  } | null>(null);
+  // Mic recording controller (strictly in-memory Blob URL; NEVER written to localStorage or sync queue)
+  const controllerRef = useRef<MicRecorderController | null>(null);
+  if (!controllerRef.current) controllerRef.current = new MicRecorderController();
+  const [recState, setRecState] = useState<RecordingLifecycleState>('idle');
+  const [recordElapsedMs, setRecordElapsedMs] = useState(0);
+  const [activeTake, setActiveTake] = useState<RecordedTake | null>(null);
+  const [recordScope, setRecordScope] = useState<RecordingScope>('full');
+  const [recordSentenceIdx, setRecordSentenceIdx] = useState<number | null>(null);
   const [micError, setMicError] = useState<string | null>(null);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState<{ nextAction: () => void } | null>(null);
   const [savingStep, setSavingStep] = useState(false);
   const [stepNotice, setStepNotice] = useState<string | null>(null);
 
-  const recordedUrlRef = useRef<string | null>(null);
-  recordedUrlRef.current = recordedAudio?.url ?? null;
+  const isRecording = recState === 'recording';
+  const isRecBusy = recState === 'requesting' || recState === 'recording' || recState === 'stopping';
+  const recordElapsed = Math.floor(recordElapsedMs / 1000);
+
+  const activeTakeRef = useRef<RecordedTake | null>(null);
+  activeTakeRef.current = activeTake;
   const customUrlRef = useRef<string | null>(null);
   customUrlRef.current = customAudioUrl;
 
@@ -187,6 +224,12 @@ export function PracticeRoom({
     setAudioError(null);
     setListenCountByStep({ listen: 0, dictation: 0, shadowing: 0, speaking: 0 });
     stopAllMedia();
+    revokeTakeUrl(activeTakeRef.current);
+    activeTakeRef.current = null;
+    setActiveTake(null);
+    setRecordScope('full');
+    setRecordSentenceIdx(null);
+    setRecordElapsedMs(0);
   }, [lesson.id]);
 
   // Free speaking guide timer (never awards completion automatically!)
@@ -199,17 +242,11 @@ export function PracticeRoom({
   }, [speakTimerRunning]);
 
   const releaseRecording = useCallback(() => {
-    if (recorderRef.current) {
-      recorderRef.current.dispose();
-      recorderRef.current = null;
-    }
-    setIsRecording(false);
-    if (recordedUrlRef.current) {
-      URL.revokeObjectURL(recordedUrlRef.current);
-      recordedUrlRef.current = null;
-    }
-    setRecordedAudio(null);
-    setRecordElapsed(0);
+    controllerRef.current?.cancel(setRecState);
+    revokeTakeUrl(activeTakeRef.current);
+    activeTakeRef.current = null;
+    setActiveTake(null);
+    setRecordElapsedMs(0);
   }, []);
 
   const stopAllMedia = useCallback(() => {
@@ -217,22 +254,16 @@ export function PracticeRoom({
     setIsPlaying(false);
     setPlayingSentenceIdx(null);
     setSpeakTimerRunning(false);
-    if (recorderRef.current) {
-      recorderRef.current.dispose();
-      recorderRef.current = null;
-    }
-    setIsRecording(false);
+    controllerRef.current?.cancel(setRecState);
   }, []);
 
-  // Cleanup everything on unmount
+  // Cleanup everything on unmount (including late-resolving permission prompts!)
   useEffect(() => {
+    const controller = controllerRef.current;
     return () => {
       audioController.stop();
-      if (recorderRef.current) {
-        recorderRef.current.dispose();
-        recorderRef.current = null;
-      }
-      if (recordedUrlRef.current) URL.revokeObjectURL(recordedUrlRef.current);
+      controller?.cancel();
+      revokeTakeUrl(activeTakeRef.current);
       if (customUrlRef.current) URL.revokeObjectURL(customUrlRef.current);
     };
   }, []);
@@ -251,7 +282,7 @@ export function PracticeRoom({
   }, [speed, pauseMs]);
 
   const guardUnsavedRecording = (action: () => void) => {
-    if (recordedAudio || isRecording) {
+    if (activeTake || isRecBusy) {
       setConfirmDiscardOpen({ nextAction: action });
       return;
     }
@@ -263,6 +294,8 @@ export function PracticeRoom({
     guardUnsavedRecording(() => {
       stopAllMedia();
       releaseRecording();
+      setRecordScope('full');
+      setRecordSentenceIdx(null);
       setStepNotice(null);
       setAudioError(null);
       setMicError(null);
@@ -343,35 +376,75 @@ export function PracticeRoom({
     onToast('Đã tải tệp âm thanh vào bộ nhớ thiết bị (không gửi lên máy chủ).', 'info');
   };
 
+  const handleChangeRecordScope = (scope: RecordingScope, sentenceIndex: number | null) => {
+    if (scope === recordScope && sentenceIndex === recordSentenceIdx) return;
+    const apply = () => {
+      stopAllMedia();
+      releaseRecording();
+      setRecordScope(scope);
+      setRecordSentenceIdx(scope === 'sentence' ? sentenceIndex : null);
+      setMicError(null);
+    };
+    guardUnsavedRecording(apply);
+  };
+
   const handleToggleRecord = async () => {
     setMicError(null);
-    if (isRecording) {
-      recorderRef.current?.stop();
-      setIsRecording(false);
+    if (recState === 'requesting' || recState === 'stopping') {
+      // Prevent double clicks; allow explicit cancel during permission prompt
       return;
     }
-    handleStopAudio();
-    if (recordedAudio) {
-      URL.revokeObjectURL(recordedAudio.url);
-      setRecordedAudio(null);
+    if (recState === 'recording') {
+      controllerRef.current?.stop();
+      return;
     }
-    const session = await startMicRecording({
-      onTick: (sec) => setRecordElapsed(sec),
-      onStop: (res) => {
-        setIsRecording(false);
-        setRecordedAudio({ url: res.url, durationSec: res.durationSec, mimeType: res.mimeType });
-        recorderRef.current = null;
+    // Always stop sample audio before starting an independent recording take
+    handleStopAudio();
+    if (activeTake) {
+      revokeTakeUrl(activeTake);
+      setActiveTake(null);
+    }
+
+    const activeVoice = voices.find((v) => v.voiceURI === selectedVoiceUri);
+    const locale = activeVoice?.lang ?? 'en-GB';
+    const targetStep: 'shadowing' | 'speaking' = step === 'shadowing' ? 'shadowing' : 'speaking';
+    const effectiveScope: RecordingScope = targetStep === 'speaking' ? 'full' : recordScope;
+    const effectiveIdx = effectiveScope === 'sentence' ? recordSentenceIdx : null;
+    const referenceText =
+      targetStep === 'speaking'
+        ? lesson.speakingPrompt
+        : effectiveScope === 'sentence' && effectiveIdx !== null
+          ? lesson.sentences[effectiveIdx] ?? lesson.sentences.join(' ')
+          : lesson.sentences.join(' ');
+
+    await controllerRef.current?.start({
+      lessonId: lesson.id,
+      step: targetStep,
+      scope: effectiveScope,
+      sentenceIndex: effectiveIdx,
+      referenceText,
+      locale,
+      mode: 'local_only',
+      consent: {
+        status: 'local_only',
+        provider: null,
+        purpose: 'local_playback',
+        scope: effectiveScope,
+        decidedAtUtc: new Date().toISOString(),
       },
-      onError: (msg) => {
-        setIsRecording(false);
+      onStateChange: setRecState,
+      onTick: (ms) => setRecordElapsedMs(ms),
+      onRecorded: (take) => {
+        setActiveTake(take);
+      },
+      onError: (_state, msg) => {
         setMicError(msg);
-        recorderRef.current = null;
       },
     });
-    if (session) {
-      recorderRef.current = session;
-      setIsRecording(true);
-    }
+  };
+
+  const markTakePlayedBack = () => {
+    setActiveTake((prev) => (prev && !prev.hasPlayedBack ? { ...prev, hasPlayedBack: true } : prev));
   };
 
   // Step 1: Check gist answer
@@ -486,6 +559,11 @@ export function PracticeRoom({
     setSavingStep(true);
     setStepNotice(null);
     try {
+      const recordingNote = activeTake
+        ? activeTake.hasPlayedBack
+          ? `Có tự ghi âm cục bộ (${activeTake.context.recordingId}) và đã nghe lại; không gửi máy chủ.`
+          : `Có tự ghi âm cục bộ (${activeTake.context.recordingId}) nhưng chưa nghe lại; không gửi máy chủ.`
+        : 'Tự luyện không dùng micro (chưa có điểm chấm máy).';
       const res = await submitAttemptWithQueue({
         clientOpId: generateOpId('shad'),
         lessonId: lesson.id,
@@ -494,12 +572,13 @@ export function PracticeRoom({
         attemptType: reviewMode ? 'review' : 'first',
         listenCount: listenCountByStep.shadowing,
         selfConfirmed: true,
+        // Wave 01 fix: keep stress strictly separate from ownIdea (never map stress -> ownIdea)
         speakingCriteria: {
           rhythm: shadowChecks.rhythm,
+          stress: shadowChecks.stress,
           finalSounds: shadowChecks.finalSounds,
-          ownIdea: shadowChecks.stress,
         },
-        note: recordedAudio ? 'Có tự ghi âm và nghe lại cục bộ (không lưu máy chủ).' : 'Tự luyện không dùng micro.',
+        note: recordingNote,
         completeStep: true,
       });
       if (res.queued) {
@@ -533,6 +612,11 @@ export function PracticeRoom({
     setSavingStep(true);
     setStepNotice(null);
     try {
+      const speakingRecordingSuffix = activeTake
+        ? activeTake.hasPlayedBack
+          ? ` [Ghi âm cục bộ ${activeTake.context.recordingId}, đã nghe lại]`
+          : ` [Ghi âm cục bộ ${activeTake.context.recordingId}, chưa nghe lại]`
+        : '';
       const res = await submitAttemptWithQueue({
         clientOpId: generateOpId('spk'),
         lessonId: lesson.id,
@@ -541,13 +625,12 @@ export function PracticeRoom({
         attemptType: reviewMode ? 'review' : 'first',
         listenCount: listenCountByStep.speaking,
         selfConfirmed: true,
+        // Wave 01 fix: only record ownIdea + explicit focus; do not fabricate rhythm/finalSounds booleans
         speakingCriteria: {
-          rhythm: speakingFocus !== 'rhythm',
-          finalSounds: speakingFocus !== 'final_sounds',
           ownIdea: true,
           focusToImprove: speakingFocus,
         },
-        note: speakingNote.trim() || null,
+        note: (speakingNote.trim() + speakingRecordingSuffix).trim() || null,
         completeStep: true,
       });
       if (res.queued) {
@@ -1187,51 +1270,121 @@ export function PracticeRoom({
             </div>
           )}
 
-          {/* Optional in-memory Mic Recorder */}
-          <div className="rounded-2xl border border-[#E5E7F2] bg-[#F7F8FC] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
+          {/* Optional in-memory Mic Recorder (Wave 01 V2 lifecycle) */}
+          <div className="space-y-3 rounded-2xl border border-[#E5E7F2] bg-[#F7F8FC] p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
                 <h3 className="text-[15px] font-bold text-[#20233E]">Ghi âm để nghe lại và so sánh (tùy chọn)</h3>
                 <p className="text-[13px] text-[#555B7A]">
-                  Chỉ xin quyền micro khi bạn bấm Ghi âm. Tối đa {MAX_RECORD_SECONDS} giây. Bản thu chỉ lưu trong bộ nhớ thiết bị và xóa khi đóng phòng luyện.
+                  Chỉ xin quyền micro khi bạn bấm Ghi âm. Tối đa {MAX_RECORD_SECONDS} giây. Bản thu chỉ lưu trong RAM thiết bị, không lưu <code>localStorage</code> và tự xóa khi đổi câu/bước hoặc đóng phòng luyện.
+                </p>
+                <p className="text-[12px] font-medium text-[#4B2FC2]">
+                  Mẹo: nếu nói đuổi gần loa, hãy đeo tai nghe để micro không thu nhầm giọng mẫu.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                {isRecording ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {recState === 'requesting' ? (
+                  <Button variant="danger" onClick={() => controllerRef.current?.cancel(setRecState)}>
+                    <span>Hủy xin quyền</span>
+                  </Button>
+                ) : isRecording ? (
                   <Button variant="danger" onClick={handleToggleRecord}>
                     <Square className="h-4 w-4" aria-hidden="true" />
                     <span>Dừng ({formatTimeSec(recordElapsed)} / {formatTimeSec(MAX_RECORD_SECONDS)})</span>
                   </Button>
                 ) : (
-                  <Button variant="secondary" onClick={handleToggleRecord}>
+                  <Button variant="secondary" onClick={handleToggleRecord} disabled={recState === 'stopping'}>
                     <Mic className="h-4 w-4" aria-hidden="true" />
-                    <span>{recordedAudio ? 'Ghi lại' : 'Ghi âm'}</span>
+                    <span>{recState === 'stopping' ? 'Đang xử lý…' : activeTake ? 'Ghi lại' : 'Ghi âm'}</span>
                   </Button>
                 )}
               </div>
             </div>
 
+            {/* Session mode & scope selector */}
+            <div className="flex flex-col gap-2 border-t border-[#E5E7F2] pt-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                <span className="font-medium text-[#555B7A]">Phạm vi thu:</span>
+                <button
+                  type="button"
+                  onClick={() => handleChangeRecordScope('full', null)}
+                  className={`min-h-[34px] cursor-pointer rounded-lg border px-2.5 font-medium ${
+                    recordScope === 'full'
+                      ? 'border-[#6445DC] bg-[#EFEBFD] text-[#4B2FC2]'
+                      : 'border-[#E5E7F2] bg-white text-[#20233E]'
+                  }`}
+                >
+                  Toàn bài
+                </button>
+                {lesson.sentences.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => handleChangeRecordScope('sentence', idx)}
+                    className={`min-h-[34px] cursor-pointer rounded-lg border px-2.5 font-medium ${
+                      recordScope === 'sentence' && recordSentenceIdx === idx
+                        ? 'border-[#6445DC] bg-[#EFEBFD] text-[#4B2FC2]'
+                        : 'border-[#E5E7F2] bg-white text-[#20233E]'
+                    }`}
+                  >
+                    Câu {idx + 1}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[12px] font-medium text-[#555B7A]" aria-live="polite">
+                Trạng thái: <strong>{REC_STATE_LABELS[recState]}</strong>
+              </span>
+            </div>
+
+            {/* Explicit session grading mode (Wave 01: only local practice enabled; no fake scores) */}
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E5E7F2] bg-white px-3 py-2 text-[13px]">
+              <label className="inline-flex items-center gap-1.5 font-semibold text-[#20233E]">
+                <input type="radio" name="shadow-mode" checked readOnly className="accent-[#6445DC]" />
+                <span>Chỉ luyện trên máy</span>
+              </label>
+              <label
+                className="inline-flex items-center gap-1.5 text-[#8E93AC]"
+                title={WAVE1_PRONUNCIATION_STATUS.unavailableReasonVi ?? ''}
+              >
+                <input type="radio" name="shadow-mode" disabled checked={false} readOnly />
+                <span>Chấm tự động khi dừng (Chưa kết nối)</span>
+              </label>
+              <span className="text-[12px] text-[#6E7491]">
+                {WAVE1_PRONUNCIATION_STATUS.unavailableReasonVi}
+              </span>
+            </div>
+
             {micError && (
-              <p role="alert" className="mt-2.5 rounded-lg bg-[#FFF4E5] px-3 py-2 text-[13px] text-[#7A3800]">
+              <p role="alert" className="rounded-lg bg-[#FFF4E5] px-3 py-2 text-[13px] text-[#7A3800]">
                 {micError}
               </p>
             )}
 
-            {recordedAudio && (
-              <div className="mt-3 flex flex-col gap-2.5 rounded-xl border border-[#E5E7F2] bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
-                <audio controls src={recordedAudio.url} className="h-10 w-full sm:max-w-md" />
-                <div className="flex items-center gap-2 text-[13px] text-[#555B7A]">
-                  <span>{recordedAudio.durationSec}s</span>
-                  <Button
-                    variant="danger"
-                    onClick={releaseRecording}
-                    aria-label="Xóa bản ghi âm tạm thời"
-                    className="min-h-[38px] px-3 py-1 text-[13px]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Xóa</span>
-                  </Button>
+            {activeTake && (
+              <div className="space-y-2 rounded-xl border border-[#E5E7F2] bg-white p-3">
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <audio controls src={activeTake.url} onPlay={markTakePlayedBack} className="h-10 w-full sm:max-w-md" />
+                  <div className="flex items-center gap-2 text-[13px] text-[#555B7A]">
+                    <span>{(activeTake.durationMs / 1000).toFixed(1)}s</span>
+                    <Button
+                      variant="danger"
+                      onClick={releaseRecording}
+                      aria-label="Xóa bản ghi âm tạm thời"
+                      className="min-h-[38px] px-3 py-1 text-[13px]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Xóa</span>
+                    </Button>
+                  </div>
                 </div>
+                <p className="text-[12px] text-[#6E7491]">
+                  Lượt: <code>{activeTake.context.recordingId.slice(0, 14)}…</code> ·{' '}
+                  {activeTake.context.scope === 'sentence' && activeTake.context.sentenceIndex !== null
+                    ? `Câu ${activeTake.context.sentenceIndex + 1}`
+                    : 'Toàn bài'}{' '}
+                  · {activeTake.hasPlayedBack ? 'Đã nghe lại' : 'Chưa nghe lại'} ·{' '}
+                  <strong>Chưa có điểm</strong>
+                </p>
               </div>
             )}
           </div>
@@ -1328,34 +1481,47 @@ export function PracticeRoom({
                   Đặt lại
                 </Button>
               )}
-              {isRecording ? (
+              {recState === 'requesting' ? (
+                <Button variant="danger" onClick={() => controllerRef.current?.cancel(setRecState)}>
+                  <span>Hủy xin quyền</span>
+                </Button>
+              ) : isRecording ? (
                 <Button variant="danger" onClick={handleToggleRecord}>
                   <Square className="h-4 w-4" aria-hidden="true" />
-                  <span>Dừng ghi ({formatTimeSec(recordElapsed)})</span>
+                  <span>Dừng ghi ({formatTimeSec(recordElapsed)} / {formatTimeSec(MAX_RECORD_SECONDS)})</span>
                 </Button>
               ) : (
-                <Button variant="secondary" onClick={handleToggleRecord}>
+                <Button variant="secondary" onClick={handleToggleRecord} disabled={recState === 'stopping'}>
                   <Mic className="h-4 w-4" aria-hidden="true" />
-                  <span>Ghi âm thử (tùy chọn)</span>
+                  <span>{recState === 'stopping' ? 'Đang xử lý…' : activeTake ? 'Ghi lại' : 'Ghi âm thử (tùy chọn)'}</span>
                 </Button>
               )}
             </div>
+            <p className="mt-2 text-[12px] text-[#555B7A]" aria-live="polite">
+              Trạng thái mic: <strong>{REC_STATE_LABELS[recState]}</strong> · Chế độ: <strong>Chỉ luyện trên máy</strong> (chưa kết nối chấm máy).
+            </p>
             {micError && (
               <p role="alert" className="mt-2.5 rounded-lg bg-[#FFF4E5] px-3 py-2 text-[13px] text-[#7A3800]">
                 {micError}
               </p>
             )}
-            {recordedAudio && (
-              <div className="mt-3 flex flex-col gap-2.5 rounded-xl border border-[#E5E7F2] bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
-                <audio controls src={recordedAudio.url} className="h-10 w-full sm:max-w-md" />
-                <Button
-                  variant="danger"
-                  onClick={releaseRecording}
-                  className="min-h-[38px] px-3 py-1 text-[13px]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Xóa bản ghi</span>
-                </Button>
+            {activeTake && (
+              <div className="mt-3 space-y-2 rounded-xl border border-[#E5E7F2] bg-white p-3">
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <audio controls src={activeTake.url} onPlay={markTakePlayedBack} className="h-10 w-full sm:max-w-md" />
+                  <Button
+                    variant="danger"
+                    onClick={releaseRecording}
+                    className="min-h-[38px] px-3 py-1 text-[13px]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Xóa bản ghi</span>
+                  </Button>
+                </div>
+                <p className="text-[12px] text-[#6E7491]">
+                  Lượt: <code>{activeTake.context.recordingId.slice(0, 14)}…</code> · {(activeTake.durationMs / 1000).toFixed(1)}s ·{' '}
+                  {activeTake.hasPlayedBack ? 'Đã nghe lại' : 'Chưa nghe lại'} · <strong>Chưa có điểm</strong>
+                </p>
               </div>
             )}
           </div>
