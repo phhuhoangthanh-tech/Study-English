@@ -1,5 +1,7 @@
 import { DAYS_D001_D007 } from './days-d001-d007.js';
 import { DAYS_D008_D014 } from './days-d008-d014.js';
+import { DAYS_D015_D021 } from './days-d015-d021.js';
+import { DAYS_D022_D028 } from './days-d022-d028.js';
 import { shuffleChoicesDeterministic } from './diagnostic-a.js';
 import { buildManifest180 } from './manifest.js';
 import type { FoundationDay, PublicFoundationDay } from './types.js';
@@ -9,11 +11,21 @@ export const FOUNDATION_DAYS_WAVE01: FoundationDay[] = [
   ...DAYS_D008_D014,
 ];
 
+export const FOUNDATION_DAYS_WAVE02: FoundationDay[] = [
+  ...DAYS_D015_D021,
+  ...DAYS_D022_D028,
+];
+
+export const FOUNDATION_DAYS_ALL: FoundationDay[] = [
+  ...FOUNDATION_DAYS_WAVE01,
+  ...FOUNDATION_DAYS_WAVE02,
+];
+
 export const AUTHORED_DAY_MAP = new Map<string, FoundationDay>(
-  FOUNDATION_DAYS_WAVE01.map((d) => [d.id, d])
+  FOUNDATION_DAYS_ALL.map((d) => [d.id, d])
 );
 
-export const AUTHORED_DAY_IDS = new Set<string>(FOUNDATION_DAYS_WAVE01.map((d) => d.id));
+export const AUTHORED_DAY_IDS = new Set<string>(FOUNDATION_DAYS_ALL.map((d) => d.id));
 
 export const MANIFEST_180 = buildManifest180(AUTHORED_DAY_IDS);
 

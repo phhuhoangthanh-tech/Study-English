@@ -1,27 +1,31 @@
-import { FOUNDATION_DAYS_WAVE01, MANIFEST_180 } from '../shared/v3/days-wave01.js';
+import { FOUNDATION_DAYS_ALL, MANIFEST_180 } from '../shared/v3/days-wave01.js';
 import { DIAGNOSTIC_FORM_A } from '../shared/v3/diagnostic-a.js';
 import { IPA_44_CHART } from '../shared/v3/ipa44.js';
 import { validateFoundationCurriculum } from '../shared/v3/validator.js';
 import { SEALED_DIAGNOSTIC_FORM_B } from './v3-diagnostic-b.js';
 
-const rangeArg = process.argv.find((a) => a.startsWith('--range='))?.split('=')[1] ?? 'D001-D014';
+const rangeArg = process.argv.find((a) => a.startsWith('--range='))?.split('=')[1] ?? 'D001-D028';
 const match = rangeArg.match(/^D(\d{3})-D(\d{3})$/);
 if (!match) {
-  console.error(`[V3 Validator] Invalid --range format "${rangeArg}". Expected e.g. --range=D001-D014`);
+  console.error(`[V3 Validator] Invalid --range format "${rangeArg}". Expected e.g. --range=D001-D028`);
   process.exit(1);
 }
 
 const startDay = Number(match[1]);
 const endDay = Number(match[2]);
+const filteredDays = FOUNDATION_DAYS_ALL.filter((d) => d.dayNumber >= startDay && d.dayNumber <= endDay);
+
+const expectedWave =
+  startDay === 1 && endDay === 14 ? 1 : startDay === 15 && endDay === 28 ? 2 : undefined;
 
 const report = validateFoundationCurriculum({
-  days: FOUNDATION_DAYS_WAVE01,
+  days: filteredDays,
   manifest: MANIFEST_180,
   ipaChart: IPA_44_CHART,
   diagnosticA: DIAGNOSTIC_FORM_A,
   expectedStartDay: startDay,
   expectedEndDay: endDay,
-  expectedWave: startDay === 1 && endDay === 14 ? 1 : undefined,
+  expectedWave,
 });
 
 // Also check sealed Form B server-side integrity without exposing its content

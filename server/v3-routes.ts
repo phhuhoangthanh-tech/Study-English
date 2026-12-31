@@ -139,7 +139,7 @@ export async function handleV3ApiRoute(params: {
     const dayId = dayMatch[1];
     const day = AUTHORED_DAY_MAP.get(dayId);
     if (!day) {
-      sendJson(res, 404, { error: `Ngày ${dayId} chưa mở trong Đợt 01 (hiện mở D001–D014).` });
+      sendJson(res, 404, { error: `Ngày ${dayId} chưa mở trong Đợt 02 (hiện mở D001–D028).` });
       return true;
     }
     const progress = listV3DayProgress(db, userId)[dayId] ?? null;

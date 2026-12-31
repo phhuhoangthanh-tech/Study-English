@@ -152,17 +152,19 @@ export function validateFoundationCurriculum(params: {
 
   // 5. Deep per-day pedagogical & anti-duplication validation
   const validIpaIds = new Set(ipaChart.map((p) => p.id));
-  const manifestSet = new Set(manifest.map((m) => m.dayId));
   const corpusHashOwner = new Map<string, string>();
   const transferHashOwner = new Map<string, string>();
   const duplicateCorpusDays: Array<[string, string]> = [];
 
+  // Check prerequisites exist inside manifest (supports cross-wave seams like D014 -> D015!)
+  const manifestMap = new Map(manifest.map((m) => [m.dayId, m]));
   for (const day of days) {
-    if (!manifestSet.has(day.id)) {
+    if (!manifestMap.has(day.id)) {
       errors.push(`${day.id} is not registered in 180-day manifest.`);
     }
     for (const pre of day.prerequisites) {
-      if (!actualSet.has(pre) || pre >= day.id) {
+      const preSlot = manifestMap.get(pre);
+      if (!preSlot || !preSlot.authored || pre >= day.id) {
         errors.push(`${day.id} has invalid prerequisite "${pre}".`);
       }
     }
@@ -197,9 +199,31 @@ export function validateFoundationCurriculum(params: {
       }
     }
 
-    const minRec = day.id === 'D014' ? 12 : 6;
+    const minRec =
+      day.id === 'D014' || day.id === 'D028'
+        ? 12
+        : day.dayNumber >= 15 && day.dayNumber <= 27
+          ? 8
+          : 6;
     if (day.recognitionItems.length < minRec) {
       errors.push(`${day.id} requires at least ${minRec} recognition items, got ${day.recognitionItems.length}.`);
+    }
+    if (day.id === 'D028') {
+      for (const grp of ['final_consonant', 'morphology', 'stress'] as const) {
+        if (!day.recognitionItems.some((r) => r.skillGroup === grp)) {
+          errors.push(`D028 must include recognition items tagged with skillGroup "${grp}".`);
+        }
+      }
+    }
+    if (day.stressBoard) {
+      for (const sb of day.stressBoard) {
+        if (sb.syllables.length < 2 || sb.stressedIndex < 0 || sb.stressedIndex >= sb.syllables.length) {
+          errors.push(`${day.id} stressBoard "${sb.id}" has invalid syllables/stressedIndex.`);
+        }
+        if (!sb.audioText.trim() || RAW_IPA_IN_SPEECH_REGEX.test(sb.audioText)) {
+          errors.push(`${day.id} stressBoard "${sb.id}" has invalid/IPA audioText.`);
+        }
+      }
     }
     if (day.examples.length < 2) {
       errors.push(`${day.id} requires at least 2 lexical examples.`);
@@ -219,6 +243,7 @@ export function validateFoundationCurriculum(params: {
       day.remediation.contrastAudioText,
       day.transfer.audioText,
       ...day.transfer.slowChunksAudio,
+      ...(day.stressBoard?.map((sb) => sb.audioText) ?? []),
     ];
     for (const sf of speechFields) {
       if (!sf || !sf.trim() || RAW_IPA_IN_SPEECH_REGEX.test(sf)) {
@@ -283,8 +308,8 @@ export function validateFoundationCurriculum(params: {
   }
 
   const authoredCount = manifest.filter((m) => m.authored).length;
-  if (authoredCount !== days.length) {
-    errors.push(`Manifest authored count (${authoredCount}) does not match authored days (${days.length}).`);
+  if (authoredCount < days.length) {
+    errors.push(`Manifest authored count (${authoredCount}) is smaller than validated days (${days.length}).`);
   }
 
   return {
@@ -292,7 +317,7 @@ export function validateFoundationCurriculum(params: {
     rangeStart: formatDayId(expectedStartDay),
     rangeEnd: formatDayId(expectedEndDay),
     expectedCount: expectedIds.length,
-    authoredCount: days.length,
+    authoredCount: authoredCount,
     manifestCount: manifest.length,
     ipaCount: uniqueIpa.size,
     missingIds,

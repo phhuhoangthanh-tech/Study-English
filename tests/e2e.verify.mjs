@@ -80,15 +80,15 @@ try {
   // 3. V3 Overview, 44 IPA & Sealed Form B check
   const ov = await api('/api/v3/overview');
   assert.equal(ov.status, 200);
-  assert.equal(ov.data.authoredCount, 14);
+  assert.equal(ov.data.authoredCount, 28);
   assert.equal(ov.data.totalManifestSlots, 180);
   assert.equal(ov.data.ipaCount, 44);
 
   const sealedB = await api('/api/v3/diagnostic/b');
   assert.equal(sealedB.status, 403, 'Form B must remain sealed until D179');
 
-  // 4. Verify every day D001..D014 opens via API with zero answer leakage
-  for (let n = 1; n <= 14; n += 1) {
+  // 4. Verify every day D001..D028 opens via API with zero answer leakage, and D029 stays locked (404)
+  for (let n = 1; n <= 28; n += 1) {
     const dayId = `D${String(n).padStart(3, '0')}`;
     const res = await api(`/api/v3/days/${dayId}`);
     assert.equal(res.status, 200, `Failed opening ${dayId}`);
@@ -96,6 +96,8 @@ try {
     assert.equal(res.data.day.recognitionItems[0].correctChoiceId, undefined);
     assert.equal(res.data.day.transfer.correctChoiceId, undefined);
   }
+  const locked29 = await api('/api/v3/days/D029');
+  assert.equal(locked29.status, 404, 'D029 must remain locked in Wave 02');
 
   console.log(
     JSON.stringify({
@@ -103,7 +105,8 @@ try {
       isolatedDb: tmpDb,
       v1Lessons: 14,
       v1ScheduleDays: 84,
-      v3AuthoredDaysVerified: 'D001-D014 (14/180)',
+      v3AuthoredDaysVerified: 'D001-D028 (28/180)',
+      lockedDayCheck: 'D029 -> 404',
       ipaVerified: 44,
       formBSealedStatus: 403,
     })

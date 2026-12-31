@@ -113,9 +113,10 @@ async function bootTestServer(clockRef: { iso: string }) {
 
 describe('V3 Wave 01 Validator, 44 IPA Chart & Anti-Duplication', () => {
   it('passes strict validation for D001-D014, 180 manifest slots, and 44 unique RP IPA symbols', () => {
+    const wave01Manifest = buildManifest180(new Set(FOUNDATION_DAYS_WAVE01.map((d) => d.id)));
     const report = validateFoundationCurriculum({
       days: FOUNDATION_DAYS_WAVE01,
-      manifest: MANIFEST_180,
+      manifest: wave01Manifest,
       ipaChart: IPA_44_CHART,
       diagnosticA: DIAGNOSTIC_FORM_A,
       expectedStartDay: 1,
@@ -306,8 +307,8 @@ describe('V3 Diagnostic A, V2 Upgrade Preservation, Missed Day & Sealed Form B',
     expect(progMap['D002'].mask).toBe(12);
     expect(progMap['D002'].completedAt).toBeNull();
 
-    // Unauthored D015 cannot be opened in Wave 01
-    const lockedRes = await requestJson(server, '/api/v3/days/D015', { headers: auth });
+    // Unauthored D029 cannot be opened in Wave 02 (D015..D028 are now open!)
+    const lockedRes = await requestJson(server, '/api/v3/days/D029', { headers: auth });
     expect(lockedRes.status).toBe(404);
   });
 });

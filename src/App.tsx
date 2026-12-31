@@ -34,7 +34,7 @@ export function App() {
   const [ipaModalOpen, setIpaModalOpen] = useState(false);
   const [diagnosticModalOpen, setDiagnosticModalOpen] = useState(false);
 
-  // V3 Foundation day room state (supports direct URL ?day=D001..D014)
+  // V3 Foundation day room state (supports direct URL ?day=D001..D028)
   const [foundationRoom, setFoundationRoom] = useState<{
     dayId: string;
     step?: StepKey;
@@ -42,7 +42,7 @@ export function App() {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
     const d = params.get('day');
-    return d && /^D0(0[1-9]|1[0-4])$/.test(d) ? { dayId: d } : null;
+    return d && /^D0(0[1-9]|1[0-9]|2[0-8])$/.test(d) ? { dayId: d } : null;
   });
 
   // Practice room state

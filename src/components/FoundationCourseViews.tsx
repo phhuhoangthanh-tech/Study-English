@@ -361,8 +361,23 @@ export function FoundationRoadmapView({
   onOpenDiagnostic: () => void;
   onOpenIpa: () => void;
 }) {
-  const [selectedWave, setSelectedWave] = useState<number>(1);
+  const [selectedWave, setSelectedWave] = useState<number>(() => {
+    const cur = overview.manifest.find((m) => m.dayId === overview.currentDayId);
+    return cur?.wave ?? 1;
+  });
   const waveSlots = overview.manifest.filter((m) => m.wave === selectedWave);
+  const authoredIds = overview.manifest.filter((m) => m.authored).map((m) => m.dayId);
+  const lastAuthoredId = authoredIds[authoredIds.length - 1] ?? 'D001';
+  const waveDefs: Array<[number, string]> = [
+    [1, 'Đợt 01 (D001–D014)'],
+    [2, 'Đợt 02 (D015–D028)'],
+    [3, 'Đợt 03 (D029–D049)'],
+    [4, 'Đợt 04 (D050–D070)'],
+    [5, 'Đợt 05 (D071–D100)'],
+    [6, 'Đợt 06 (D101–D130)'],
+    [7, 'Đợt 07 (D131–D160)'],
+    [8, 'Đợt 08 (D161–D180)'],
+  ];
 
   return (
     <div className="space-y-6">
@@ -373,7 +388,7 @@ export function FoundationRoadmapView({
           </h1>
           <p className="text-[15px] text-[#555B7A]">
             8 đợt tích lũy (14 + 14 + 21 + 21 + 30 + 30 + 30 + 20 = 180 ngày). Hiện đã biên soạn và mở{' '}
-            <strong>{overview.authoredCount}/180 ngày (Đợt 01: D001–D014)</strong>; không dùng vòng lặp 14 bài để lấp lịch.
+            <strong>{overview.authoredCount}/180 ngày (D001–{lastAuthoredId})</strong>; không dùng vòng lặp 14 bài để lấp lịch.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -389,31 +404,26 @@ export function FoundationRoadmapView({
 
       {/* Wave tabs 1..8 */}
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Chọn đợt học 01 đến 08">
-        {[
-          [1, 'Đợt 01 (D001–D014) · Mở'],
-          [2, 'Đợt 02 (D015–D028)'],
-          [3, 'Đợt 03 (D029–D049)'],
-          [4, 'Đợt 04 (D050–D070)'],
-          [5, 'Đợt 05 (D071–D100)'],
-          [6, 'Đợt 06 (D101–D130)'],
-          [7, 'Đợt 07 (D131–D160)'],
-          [8, 'Đợt 08 (D161–D180)'],
-        ].map(([w, label]) => (
-          <button
-            key={w}
-            type="button"
-            role="tab"
-            aria-selected={selectedWave === w}
-            onClick={() => setSelectedWave(Number(w))}
-            className={`min-h-[40px] cursor-pointer rounded-xl border px-3.5 text-[13px] font-semibold ${
-              selectedWave === w
-                ? 'border-[#6445DC] bg-[#6445DC] text-white'
-                : 'border-[#E5E7F2] bg-white text-[#20233E] hover:bg-[#F3F4FA]'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+        {waveDefs.map(([w, baseLabel]) => {
+          const isOpen = overview.manifest.some((m) => m.wave === w && m.authored);
+          const label = isOpen ? `${baseLabel} · Mở` : baseLabel;
+          return (
+            <button
+              key={w}
+              type="button"
+              role="tab"
+              aria-selected={selectedWave === w}
+              onClick={() => setSelectedWave(w)}
+              className={`min-h-[40px] cursor-pointer rounded-xl border px-3.5 text-[13px] font-semibold ${
+                selectedWave === w
+                  ? 'border-[#6445DC] bg-[#6445DC] text-white'
+                  : 'border-[#E5E7F2] bg-white text-[#20233E] hover:bg-[#F3F4FA]'
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">

@@ -4,7 +4,7 @@ import { addStepBit, ALL_STEPS_MASK, normalizeMask } from '../shared/bitmask.js'
 import { alignDictation, normalizeTextToWords } from '../shared/dictation.js';
 import { addCalendarDays, getLocalDateString } from '../shared/time.js';
 import type { StepKey } from '../shared/types.js';
-import { AUTHORED_DAY_MAP, FOUNDATION_DAYS_WAVE01, MANIFEST_180 } from '../shared/v3/days-wave01.js';
+import { AUTHORED_DAY_MAP, FOUNDATION_DAYS_ALL, MANIFEST_180 } from '../shared/v3/days-wave01.js';
 import { DIAGNOSTIC_FORM_A, evaluateDiagnosticSubmission } from '../shared/v3/diagnostic-a.js';
 import { IPA_44_CHART } from '../shared/v3/ipa44.js';
 import type {
@@ -17,7 +17,7 @@ import type {
 } from '../shared/v3/types.js';
 import { completeStepAtomic, getAllProgressRows, getProfile } from './db.js';
 
-export const V3_COURSE_VERSION = '3.1.0';
+export const V3_COURSE_VERSION = '3.2.0';
 
 export interface CourseStateRow {
   userId: string;
@@ -480,7 +480,7 @@ export function buildV3Overview(db: DatabaseSync, userId: string, now: Date = ne
     activeCourseId: state.activeCourseId,
     courseVersion: V3_COURSE_VERSION,
     currentDayId,
-    authoredCount: FOUNDATION_DAYS_WAVE01.length,
+    authoredCount: FOUNDATION_DAYS_ALL.length,
     totalManifestSlots: MANIFEST_180.length,
     manifest: MANIFEST_180,
     dayProgressById,

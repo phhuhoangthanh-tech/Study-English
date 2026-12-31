@@ -25,6 +25,7 @@ import type {
   FoundationOverviewPayload,
   FoundationPace,
   PublicFoundationDay,
+  Wave2SkillGroup,
 } from '@shared/v3/types';
 import { audioController } from '@/lib/audio';
 import { MAX_RECORD_SECONDS, MicRecorderController, revokeTakeUrl, type RecordedTake } from '@/lib/recorder';
@@ -56,6 +57,12 @@ const PACE_LABELS: Record<FoundationPace, { title: string; detail: string }> = {
   '20m': { title: '20 phút chuẩn', detail: '3p nghe · 5p chép · 8p shadowing · 4p nói & chuyển giao' },
   '40m': { title: '40 phút sâu', detail: '5p ôn + 5p nền + 5p cụm + 10p chép + 10p nói đuổi + 5p tự nói' },
   '3m': { title: 'Bận · 3 phút', detail: 'Nghe trước nhanh 3 phút và tự động lưu dở đúng vị trí' },
+};
+
+const SKILL_GROUP_LABELS: Record<Wave2SkillGroup, string> = {
+  final_consonant: 'Âm cuối',
+  morphology: 'Hình thái từ (-s / -ed)',
+  stress: 'Trọng âm',
 };
 
 export function FoundationDayRoom({
@@ -122,7 +129,8 @@ export function FoundationDayRoom({
     >
   >({});
 
-  // Step 2: Breakdown & Dictation
+  // Step 2: Breakdown, Stress Board & Dictation
+  const [stressSelection, setStressSelection] = useState<Record<string, number>>({});
   const [dictInput, setDictInput] = useState('');
   const [dictResult, setDictResult] = useState<{
     exact: boolean;
@@ -217,6 +225,7 @@ export function FoundationDayRoom({
     setRecIdx(0);
     setRecResults({});
     setAssistOpenByItem({});
+    setStressSelection({});
     setDictInput('');
     setDictResult(null);
     setDictReviewed(false);
@@ -562,6 +571,16 @@ export function FoundationDayRoom({
   const attemptedRecCount = Object.values(recResults).filter((r) => !r.technicalError).length;
   const authoredSlots = overview.manifest.filter((m) => m.authored);
   const nextAuthoredDay = authoredSlots.find((m) => m.dayNumber === day.dayNumber + 1);
+  const hasSkillGroups = day.recognitionItems.some((r) => Boolean(r.skillGroup));
+  const skillGroupSummary = hasSkillGroups
+    ? (['final_consonant', 'morphology', 'stress'] as const).map((grp) => {
+        const items = day.recognitionItems.filter((r) => r.skillGroup === grp);
+        const attempted = items.filter((r) => recResults[r.id] && !recResults[r.id].technicalError);
+        const blindOk = attempted.filter((r) => recResults[r.id]?.correct && recResults[r.id]?.isFirstBlind).length;
+        const assistOk = attempted.filter((r) => recResults[r.id]?.correct && !recResults[r.id]?.isFirstBlind).length;
+        return { grp, label: SKILL_GROUP_LABELS[grp], total: items.length, attempted: attempted.length, blindOk, assistOk };
+      })
+    : [];
 
   return (
     <section aria-label={`Phòng học Foundation ${day.id}`} className="space-y-5">
@@ -604,10 +623,10 @@ export function FoundationDayRoom({
             <span>Bảng 44 IPA</span>
           </Button>
           <select
-            aria-label="Chuyển ngày học trong Đợt 01"
+            aria-label="Chuyển ngày học Foundation"
             value={day.id}
             onChange={(e) => onChangeDay(e.target.value)}
-            className="min-h-[44px] rounded-xl border border-[#D9DCEB] bg-white px-3 text-[14px] font-semibold text-[#20233E]"
+            className="h-[44px] max-w-full rounded-xl border border-[#D9DCEB] bg-white px-3 py-0 text-[14px] font-semibold leading-normal text-[#20233E]"
           >
             {authoredSlots.map((slot) => (
               <option key={slot.dayId} value={slot.dayId}>
@@ -694,7 +713,8 @@ export function FoundationDayRoom({
                 ? 'Gỡ khó & Chép'
                 : s === 'shadowing'
                   ? 'Shadowing'
-                  : 'Nói & Chuyển giao';
+                  : 'Nói & Chuyển';
+          const titleLgVi = s === 'speaking' ? 'Nói & Chuyển giao' : titleVi;
           return (
             <button
               key={s}
@@ -709,8 +729,11 @@ export function FoundationDayRoom({
               }`}
             >
               {done && !active ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <Icon className="h-4 w-4 shrink-0" />}
-              <span className="truncate">
+              <span className="truncate lg:hidden">
                 {idx + 1}. {titleVi}
+              </span>
+              <span className="hidden truncate lg:inline">
+                {idx + 1}. {titleLgVi}
               </span>
             </button>
           );
@@ -756,6 +779,25 @@ export function FoundationDayRoom({
               })}
             </div>
           </div>
+
+          {hasSkillGroups && (
+            <div
+              aria-label="Báo cáo điểm theo 3 nhóm kỹ năng Đợt 02"
+              className="grid grid-cols-1 gap-2 rounded-xl border border-[#DDD4FB] bg-[#F4F1FE] p-3 sm:grid-cols-3"
+            >
+              {skillGroupSummary.map((sg) => (
+                <div key={sg.grp} className="rounded-lg bg-white px-3 py-2 text-[13px]">
+                  <p className="font-bold text-[#20233E]">{sg.label}</p>
+                  <p className="text-[#4B2FC2]">
+                    Đúng mù: <strong>{sg.blindOk}</strong> · Hỗ trợ: <strong>{sg.assistOk}</strong> / {sg.total} mục
+                  </p>
+                  <p className="text-[11px] text-[#6E7491]">
+                    Đã thử: {sg.attempted}/{sg.total} (lỗi kỹ thuật không tính)
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="space-y-3 rounded-2xl border border-[#E5E7F2] bg-[#F7F8FC] p-4 sm:p-5">
             <p className="text-[13px] font-medium text-[#4B2FC2]">Bối cảnh: {currentRecItem.sceneCueVi}</p>
@@ -942,6 +984,105 @@ export function FoundationDayRoom({
               </button>
             ))}
           </div>
+
+          {/* Interactive Keyboard-Accessible Stress Board (Wave 02 D024–D027) */}
+          {day.stressBoard && day.stressBoard.length > 0 && (
+            <section
+              aria-label="Bảng chọn nhịp trọng âm tương tác"
+              className="space-y-3 rounded-2xl border border-[#DDD4FB] bg-[#F4F1FE] p-4"
+            >
+              <div className="space-y-1">
+                <h3 className="text-[15px] font-bold text-[#352087]">
+                  Bảng trọng âm tương tác (chạm hoặc dùng Tab / ← → / Enter)
+                </h3>
+                <p className="text-[12px] text-[#555B7A]">
+                  Nghe mẫu rồi chọn âm tiết/cụm mang nhịp mạnh nhất. Hệ thống <strong>không suy lỗi phát âm</strong> từ thao tác chọn sai.
+                </p>
+              </div>
+              <div className="space-y-2.5">
+                {day.stressBoard.map((sb) => {
+                  const picked = stressSelection[sb.id];
+                  const isRight = picked === sb.stressedIndex;
+                  return (
+                    <div key={sb.id} className="space-y-2 rounded-xl border border-[#E5E7F2] bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-[14px] font-bold text-[#20233E]">{sb.word}</span>
+                          {sb.contextVi && (
+                            <span className="ml-2 text-[12px] text-[#6E7491]">· {sb.contextVi}</span>
+                          )}
+                        </div>
+                        <Button
+                          variant="secondary"
+                          onClick={() => playEnglish([sb.audioText], { rateOverride: 0.8 })}
+                          className="min-h-[36px] px-3 py-1 text-[12px]"
+                        >
+                          <Volume2 className="h-3.5 w-3.5" />
+                          <span>Nghe mẫu</span>
+                        </Button>
+                      </div>
+
+                      <div
+                        role="group"
+                        aria-label={`Chọn nhịp mạnh trong ${sb.word}`}
+                        className="flex flex-wrap gap-2"
+                      >
+                        {sb.syllables.map((syl, sIdx) => {
+                          const selected = picked === sIdx;
+                          const hitRight = selected && sIdx === sb.stressedIndex;
+                          const hitWrong = selected && sIdx !== sb.stressedIndex;
+                          return (
+                            <button
+                              key={`${sb.id}-${sIdx}`}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => {
+                                setStressSelection((prev) => ({ ...prev, [sb.id]: sIdx }));
+                                playEnglish([sb.audioText], { rateOverride: 0.8 });
+                              }}
+                              onKeyDown={(e) => {
+                                const group = e.currentTarget.parentElement;
+                                if (!group) return;
+                                const btns = Array.from(
+                                  group.querySelectorAll<HTMLButtonElement>('button')
+                                );
+                                if (e.key === 'ArrowRight') {
+                                  e.preventDefault();
+                                  btns[(sIdx + 1) % btns.length]?.focus();
+                                } else if (e.key === 'ArrowLeft') {
+                                  e.preventDefault();
+                                  btns[(sIdx - 1 + btns.length) % btns.length]?.focus();
+                                }
+                              }}
+                              className={`min-h-[44px] min-w-[60px] cursor-pointer rounded-xl border px-3.5 text-[15px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6445DC] ${
+                                hitRight
+                                  ? 'border-[#0D9488] bg-[#E6F7F5] text-[#0B5A53]'
+                                  : hitWrong
+                                    ? 'border-[#C25A00] bg-[#FFF4E5] text-[#7A3800]'
+                                    : 'border-[#D9DCEB] bg-[#F7F8FC] text-[#20233E] hover:border-[#6445DC] hover:bg-[#EFEBFD]'
+                              }`}
+                            >
+                              {syl}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {picked !== undefined && (
+                        <p
+                          role="status"
+                          className={`text-[13px] ${isRight ? 'text-[#0B5A53]' : 'text-[#7A3800]'}`}
+                        >
+                          {isRight ? 'Đúng đỉnh nhịp mạnh! ' : 'Chưa đúng đỉnh nhịp — thử nghe lại nhé. '}
+                          {sb.tipVi}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {/* Word -> Chunk -> Sentence Breakdown */}
           <div className="space-y-2.5 rounded-2xl border border-[#E5E7F2] bg-[#F7F8FC] p-4">

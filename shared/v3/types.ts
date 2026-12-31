@@ -32,6 +32,21 @@ export interface FoundationChoice {
   subLabelVi?: string;
 }
 
+export type Wave2SkillGroup = 'final_consonant' | 'morphology' | 'stress';
+
+export interface StressBoardItem {
+  id: string;
+  word: string;
+  /** Plain English spoken word/sentence (never raw IPA!) */
+  audioText: string;
+  /** Display syllable tokens (e.g. ['ho', 'tel'] or ['in', 'for', 'ma', 'tion']) */
+  syllables: string[];
+  /** 0-indexed primary stressed syllable */
+  stressedIndex: number;
+  contextVi?: string;
+  tipVi: string;
+}
+
 export interface FoundationRecognitionItem {
   id: string; // e.g. 'D001-rec-1'
   promptVi: string;
@@ -40,6 +55,8 @@ export interface FoundationRecognitionItem {
   /** Exact plain-English word or short sentence spoken by TTS (NEVER raw IPA!) */
   audioText: string;
   voiceProfile: 'primary_a' | 'contrast_b';
+  /** Optional reporting group (used on D028 checkpoint: final_consonant / morphology / stress) */
+  skillGroup?: Wave2SkillGroup;
   choices: FoundationChoice[];
   correctChoiceId: string;
   /** Contrastive replay words when learner picks wrong choice (e.g. ['ship', 'sheep']) */
@@ -136,7 +153,9 @@ export interface FoundationDay {
     contrastWith?: string;
     audioText: string;
   }>;
-  /** 6 items for D001–D013; 12 unseen cumulative items for D014 checkpoint */
+  /** Optional keyboard-accessible syllable/contrastive stress board (Wave 02 D024-D027) */
+  stressBoard?: StressBoardItem[];
+  /** 6 items for D001–D013; 8 items for D015–D027; 12 unseen items for D014 & D028 checkpoints */
   recognitionItems: FoundationRecognitionItem[];
   breakdownSentence: string;
   breakdownSentenceMeaningVi: string;
